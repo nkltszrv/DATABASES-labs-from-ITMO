@@ -1,0 +1,106 @@
+psql -h postgrepro.dc-edu.ru -p 5432 -U mg_335152_2025 -d dbstud "sslmode=require"
+
+SET datestyle TO 'DMY';
+
+DROP TABLE IF EXISTS mg_335152_2025.lab_1;
+
+CREATE TABLE IF NOT EXISTS mg_335152_2025.lab_1 (
+	code INT PRIMARY KEY,
+	first_name VARCHAR(50),
+	birtday DATE,
+	entry_date DATE,
+	dismissal_date DATE,
+	phone_email VARCHAR(70)
+);
+
+\copy mg_335152_2025.lab_1 FROM 'D:\masters_degree\1sem\databases\lab1\pythonProject\cleaned_for_import.csv' DELIMITER ';' CSV HEADER ENCODING 'WIN1251';
+
+#__________________________________________________________________________________________________________________________________________________________
+
+DROP TABLE IF EXISTS mg_335152_2025.lab_1_unstack;
+
+CREATE TABLE mg_335152_2025.lab_1_unstack AS
+WITH plus_seven_fix AS (
+	SELECT code, first_name, birtday, entry_date, dismissal_date,
+	regexp_replace(phone_email,'\+[\s]?7', '8', 'g') as phone_email
+	FROM mg_335152_2025.lab_1
+	WHERE birtday is not null
+	AND phone_email is not null
+),
+delete_letters_fix AS (
+	SELECT code, first_name, birtday, entry_date, dismissal_date,
+	regexp_replace(phone_email,'[[:alpha:]]', '', 'g') as phone_email
+	FROM plus_seven_fix
+),
+unstack_phone_numbers AS
+(SELECT *,
+	regexp_replace(phone_email, '(^|\s|\/|\*|\.|:|\?|\()8?[(\-\.\s\-]{0,3}[0-9]{3}[)\-\.\s\-]{0,3}[\-\s\.\-]?[0-9]{3}[\-\s\.\-]?[0-9]{2}[\-\s\.\-]?[0-9]{2}($|\s|\/|\*|\.|:|\?|\))', '') as reg_repl,
+	regexp_substr(phone_email, '(^|\s|\/|\*|\.|:|\?|\()8?[(\-\.\s\-]{0,3}[0-9]{3}[)\-\.\s\-]{0,3}[\-\s\.\-]?[0-9]{3}[\-\s\.\-]?[0-9]{2}[\-\s\.\-]?[0-9]{2}($|\s|\/|\*|\.|:|\?|\))') as reg_sub
+FROM delete_letters_fix),
+	arr_nested AS (SELECT *,
+ARRAY[reg_repl, reg_sub] as numbers_arr
+FROM unstack_phone_numbers)
+SELECT *,
+	unnest(numbers_arr) as phone_number
+FROM arr_nested;
+
+#________________________________________________________________________________________________________________________________________________________
+
+DROP TABLE IF EXISTS mg_335152_2025.lab_1_standardized;
+CREATE TABLE mg_335152_2025.lab_1_standardized AS
+WITH delete_not_digits AS (
+	SELECT *,
+	regexp_replace(phone_number, '[^\d]', '', 'g') as phone_clear
+	FROM mg_335152_2025.lab_1_unstack
+),
+diff_lenght_cases AS (
+SELECT code, first_name, birtday, entry_date, dismissal_date, phone_email,
+CASE
+	when length(phone_clear) = 11
+		then '8' || substr(phone_clear, 2, 11)
+	when length(phone_clear) = 10
+		then '8' || phone_clear
+	when length(phone_clear) = 9
+		then '89' || phone_clear
+	when length(phone_clear) = 7
+		then '8499' || phone_clear
+	end as phone_final
+FROM delete_not_digits
+)
+SELECT code, first_name, birtday, entry_date, dismissal_date, phone_final
+FROM diff_lenght_cases
+WHERE birtday is not null
+AND phone_final is not null;
+
+
+#________________________________________________________________________________________________________________________________________________________
+
+
+DROP TABLE IF EXISTS mg_335152_2025.duplicate_employees_history;
+CREATE TABLE mg_335152_2025.duplicate_employees_history AS
+WITH duplicate_groups AS (
+    SELECT
+        birtday,
+        phone_final,
+        COUNT(DISTINCT code) as duplicate_count,
+        ARRAY_AGG(json_build_object(
+            'code', code,
+            'first_name', first_name,
+            'entry_date', entry_date,
+            'dismissal_date', dismissal_date
+        ) ORDER BY entry_date, dismissal_date) as employee_history
+    FROM mg_335152_2025.lab_1_standardized
+    GROUP BY birtday, phone_final
+    HAVING COUNT(DISTINCT code) > 1
+)
+SELECT
+    birtday,
+    phone_final,
+    duplicate_count,
+    employee_history
+FROM duplicate_groups
+ORDER BY duplicate_count DESC, phone_final;
+
+
+#_____________________________________________________________________________________________________
+SELECT * FROM mg_335152_2025.duplicate_employees_history;

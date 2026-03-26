@@ -1,0 +1,63 @@
+CREATE TABLE mg_335152_2025.employees (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100),
+    salary NUMERIC
+);
+
+
+CREATE TABLE mg_335152_2025.salary_audit (
+    id SERIAL PRIMARY KEY,
+    employee_id INT REFERENCES employees(id),
+    old_salary NUMERIC,
+    new_salary NUMERIC,
+    changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+
+
+
+CREATE OR REPLACE FUNCTION log_significant_salary_change()
+RETURNS TRIGGER AS $$
+BEGIN
+    INSERT INTO salary_audit (employee_id, old_salary, new_salary)
+    VALUES (OLD.id, OLD.salary, NEW.salary);
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+
+
+CREATE TRIGGER trg_salary_audit_conditional
+AFTER UPDATE OF salary ON employees
+FOR EACH ROW
+WHEN (ABS(NEW.salary - OLD.salary) / OLD.salary > 0.10)
+EXECUTE FUNCTION log_significant_salary_change();
+
+
+
+
+-- Проверка начального состояния аудита (должно быть пусто)
+INSERT INTO employees (name, salary) VALUES ('Алиса', 50000.00);
+INSERT INTO employees (name, salary) VALUES ('Борис', 80000.00);
+SELECT * FROM salary_audit;
+
+
+
+-- Проверка изменения зп ниже чем на 10%
+UPDATE employees SET salary = 52500.00 WHERE name = 'Алиса';
+SELECT * FROM salary_audit;
+
+
+-- Проверка при увеличении зп больше чем на 10%
+UPDATE employees SET salary = 63000.00 WHERE name = 'Алиса';
+SELECT * FROM salary_audit;
+
+
+-- Проверка при уменьшении зп ровно на 10%
+UPDATE employees SET salary = 72000.00 WHERE name = 'Борис';
+SELECT * FROM salary_audit;
+
+
+-- Проверка при уменьшении зп более чем на 10%
+UPDATE employees SET salary = 72000.00 WHERE name = 'Борис';
+SELECT * FROM salary_audit;

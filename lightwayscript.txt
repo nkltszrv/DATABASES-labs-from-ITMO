@@ -1,0 +1,301 @@
+-- Заполнение таблицы
+CREATE TABLE comments ( 
+    id SERIAL PRIMARY KEY, 
+    post_id INTEGER,
+    user_id INTEGER, 
+    parent_comment_id INTEGER REFERENCES comments(id),
+    content TEXT, 
+    created_at TIMESTAMPTZ DEFAULT NOW(), 
+    likes_count INTEGER DEFAULT 0
+);
+
+
+DO $$
+DECLARE
+    p_id INTEGER := 101;
+    u_id INTEGER := 1;
+    c1_id INTEGER;
+    c2_id INTEGER;
+    c4_id INTEGER;
+    c5_id INTEGER;
+    c6_id INTEGER;
+    c7_id INTEGER;
+BEGIN
+    -- 1. Корневой комментарий 1 (C1)
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, u_id, NULL, 'Root Comment 1: Main Topic A', 10)
+    RETURNING id INTO c1_id;
+
+    -- 2. Корневой комментарий 2 (C5)
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, u_id + 1, NULL, 'Root Comment 2: Main Topic B', 15)
+    RETURNING id INTO c5_id;
+
+    -- 3. Уровень 1 (Дети C1)
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, u_id + 2, c1_id, 'Reply 1.1: Agree with A', 5)
+    RETURNING id INTO c2_id;
+
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, u_id + 3, c1_id, 'Reply 1.2: Disagree with A', 8)
+    RETURNING id INTO c4_id;
+
+    -- 4. Уровень 1 (Дети C5)
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, u_id + 4, c5_id, 'Reply 2.1: Question about B', 3)
+    RETURNING id INTO c6_id;
+
+    -- 5. Уровень 2 (Дети C2)
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, u_id + 5, c2_id, 'Reply 1.1.1: Further detail', 2);
+
+    -- 6. Уровень 2 (Дети C6)
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, u_id + 6, c6_id, 'Reply 2.1.1: Answer to question', 7)
+    RETURNING id INTO c7_id;
+
+    -- 7. Уровень 3 (Самая глубокая ветка, Дети C7)
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, u_id + 7, c7_id, 'Reply 2.1.1.1: Final thought (DEEPEST)', 1);
+
+END $$;
+
+
+DO $$
+DECLARE
+    p_id INTEGER := 102;
+    r1_id INTEGER;
+    r2_id INTEGER;
+BEGIN
+    -- Root 102A
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 10, NULL, 'Post 102 Root A', 50)
+    RETURNING id INTO r1_id;
+
+    -- Children of 102A
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 11, r1_id, 'Child A1', 10);
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 12, r1_id, 'Child A2', 5);
+
+    -- Root 102B
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 13, NULL, 'Post 102 Root B', 20)
+    RETURNING id INTO r2_id;
+
+    -- Child of 102B
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 14, r2_id, 'Child B1', 15);
+END $$;
+
+
+
+DO $$
+DECLARE
+    p_id INTEGER := 103;
+    r1_id INTEGER;
+    c1_id INTEGER;
+    c2_id INTEGER;
+BEGIN
+    -- Root 103A
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 20, NULL, 'Post 103 Root A (Deep Start)', 100)
+    RETURNING id INTO r1_id;
+
+    -- Level 2
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 21, r1_id, 'L2 Reply', 50)
+    RETURNING id INTO c1_id;
+
+    -- Level 3
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 22, c1_id, 'L3 Reply', 20)
+    RETURNING id INTO c2_id;
+
+    -- Level 4 (Deepest point for 103)
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 23, c2_id, 'L4 Final Comment', 5);
+
+    -- Root 103B (Standalone)
+    INSERT INTO comments (post_id, user_id, parent_comment_id, content, likes_count)
+    VALUES (p_id, 24, NULL, 'Post 103 Root B (Standalone)', 5);
+END $$;
+
+
+-- Задание 2 и задание 6 (построение дерева)
+
+CREATE OR REPLACE FUNCTION get_full_comment_tree(p_post_id INTEGER)
+RETURNS TABLE (
+    id INTEGER,
+    parent_id INTEGER,
+    depth INTEGER,
+    root_id INTEGER,
+    content_display TEXT,
+    likes INTEGER
+) AS $$
+BEGIN
+    RETURN QUERY
+    WITH RECURSIVE comment_tree AS (
+        SELECT
+            c.id,
+            c.parent_comment_id,
+            c.content,
+            c.likes_count,
+            1 AS depth,
+            ARRAY[c.id] AS path,
+            c.id AS root_id
+        FROM comments c
+        WHERE c.post_id = p_post_id AND c.parent_comment_id IS NULL
+
+        UNION ALL
+
+        SELECT
+            c.id,
+            c.parent_comment_id,
+            c.content,
+            c.likes_count,
+            ct.depth + 1 AS depth,
+            ct.path || c.id AS path,
+            ct.root_id
+        FROM comments c
+        JOIN comment_tree ct ON c.parent_comment_id = ct.id
+    )
+    SELECT
+        ct.id,
+        ct.parent_comment_id,
+        ct.depth,
+        ct.root_id,
+        REPEAT('  ', ct.depth - 1) || ct.content AS content_display,
+        ct.likes_count
+    FROM comment_tree ct
+    ORDER BY ct.path;
+END;
+$$ LANGUAGE plpgsql;
+
+
+
+__________________________________________________________________
+
+-- Задание 3 (Поиск корневых комментариев)
+
+CREATE OR REPLACE FUNCTION get_root_comments(p_post_id INTEGER)
+RETURNS TABLE (
+    id INTEGER,
+    user_id INTEGER,
+    content TEXT,
+    likes_count INTEGER,
+    created_at TIMESTAMPTZ
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        c.id,
+        c.user_id,
+        c.content,
+        c.likes_count,
+        c.created_at
+    FROM comments c
+    WHERE c.post_id = p_post_id AND c.parent_comment_id IS NULL
+    ORDER BY c.created_at;
+END;
+$$ LANGUAGE plpgsql;
+
+
+
+__________________________________________________________________
+
+-- Задание 4 (Расчет суммарного колиечества лайков)
+
+CREATE OR REPLACE FUNCTION calculate_branch_likes(p_post_id INTEGER)
+RETURNS TABLE (
+    root_id INTEGER,
+    root_content TEXT,
+    total_likes BIGINT,
+    total_comments BIGINT
+) AS $$
+BEGIN
+    RETURN QUERY
+    WITH RECURSIVE comment_tree AS (
+        SELECT
+            c.id,
+            c.likes_count,
+            c.id AS root_id
+        FROM comments c
+        WHERE c.post_id = p_post_id AND c.parent_comment_id IS NULL
+
+        UNION ALL
+
+        SELECT
+            c.id,
+            c.likes_count,
+            ct.root_id
+        FROM comments c
+        JOIN comment_tree ct ON c.parent_comment_id = ct.id
+    )
+    SELECT
+        ct.root_id,
+        (SELECT content FROM comments WHERE id = ct.root_id) AS root_content,
+        SUM(ct.likes_count) AS total_likes,
+        COUNT(ct.id) AS total_comments
+    FROM comment_tree ct
+    GROUP BY ct.root_id
+    ORDER BY total_likes DESC;
+END;
+$$ LANGUAGE plpgsql;
+
+
+______________________________________________________________
+
+-- Задание 5 (Поиск самых глубоких феток обсуждения)
+
+CREATE OR REPLACE FUNCTION find_deepest_branches(p_post_id INTEGER)
+RETURNS TABLE (
+    id INTEGER,
+    root_id INTEGER,
+    content TEXT,
+    depth INTEGER
+) AS $$
+BEGIN
+    RETURN QUERY
+    WITH RECURSIVE comment_tree AS (
+        SELECT
+            c.id,
+            c.content,
+            1 AS depth,
+            c.id AS root_id
+        FROM comments c
+        WHERE c.post_id = p_post_id AND c.parent_comment_id IS NULL
+
+        UNION ALL
+
+        SELECT
+            c.id,
+            c.content,
+            ct.depth + 1 AS depth,
+            ct.root_id
+        FROM comments c
+        JOIN comment_tree ct ON c.parent_comment_id = ct.id
+    ),
+    max_depth_cte AS (
+        -- Находим максимальную глубину для данного поста
+        SELECT MAX(depth) AS max_d FROM comment_tree
+    )
+    SELECT
+        ct.id,
+        ct.root_id,
+        ct.content,
+        ct.depth
+    FROM comment_tree ct, max_depth_cte md
+    WHERE ct.depth = md.max_d
+    ORDER BY ct.root_id, ct.id;
+END;
+$$ LANGUAGE plpgsql;
+
+
+
+
+
+
+
+
+
